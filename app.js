@@ -6,10 +6,12 @@ const industryColors = {
 };
 const industries = ["人工智能", "工业母机", "真空装备", "电子信息"];
 const state = { chain: "全部", item: null, search: "", company: null };
+const urlParams = new URLSearchParams(window.location.search);
+if (industries.includes(urlParams.get("chain"))) state.chain = urlParams.get("chain");
 let data;
 let map;
 let markerLayer;
-let relationChart;
+let plainMarkerLayer;
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>'"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","'":"&#39;",'"':"&quot;"}[c]));
@@ -32,7 +34,7 @@ function initNav() {
     state.item = null;
     state.company = null;
     initNav();
-    renderAll();
+    renderAll(true);
   }));
 }
 
@@ -69,7 +71,7 @@ function renderTree() {
   tree.querySelectorAll(".item-button").forEach(btn => btn.addEventListener("click", () => {
     state.item = { industry: btn.dataset.industry, item: btn.dataset.item };
     state.company = null;
-    renderAll();
+    renderAll(true);
     renderItemDetail(state.item);
   }));
 }
@@ -81,27 +83,36 @@ function initMap() {
     subdomains: ["1", "2", "3", "4"],
     attribution: "&copy; 高德地图 AutoNavi"
   }).addTo(map);
-  markerLayer = L.markerClusterGroup ? L.markerClusterGroup({ chunkedLoading: true, maxClusterRadius: 48 }) : L.layerGroup();
+  markerLayer = L.markerClusterGroup ? L.markerClusterGroup({ chunkedLoading: true, maxClusterRadius: 42 }) : L.layerGroup();
+  plainMarkerLayer = L.layerGroup();
   markerLayer.addTo(map);
+  plainMarkerLayer.addTo(map);
+  map.on("zoomend", () => renderMarkers(false));
 }
 
-function renderMarkers() {
+function shouldShowLabels() {
+  return Boolean(state.item || state.search || state.chain !== "全部" || map.getZoom() >= 6);
+}
+
+function renderMarkers(fitBounds = true) {
   markerLayer.clearLayers();
+  plainMarkerLayer.clearLayers();
   const visible = data.companies.filter(companyMatches).filter(c => Number.isFinite(c.lat) && Number.isFinite(c.lng));
   const bounds = [];
+  const showLabels = shouldShowLabels();
   visible.forEach(c => {
     const ind = primaryIndustry(c);
     const color = c.precision === "城市级位置" ? "#c89b3c" : industryColors[ind];
-    const marker = L.circleMarker([c.lat, c.lng], {
-      radius: state.company === c.short ? 9 : 6,
-      color: "#ffffff", weight: 1.5, fillColor: color, fillOpacity: .92
-    });
+    const html = `<span class="marker-dot" style="background:${color}"></span>${showLabels ? `<span class="marker-label">${esc(c.short)}</span>` : ""}`;
+    const icon = L.divIcon({ className: "company-marker", html, iconSize: null, iconAnchor: [7, 8] });
+    const marker = L.marker([c.lat, c.lng], { icon });
     marker.bindPopup(`<div class="popup-title">${esc(c.short)}</div><div class="popup-meta">${esc(c.full)}<br>${esc(c.roles.map(r => r.item).slice(0, 3).join("、"))}</div>`);
     marker.on("click", () => selectCompany(c.short));
-    markerLayer.addLayer(marker);
+    const useCluster = state.chain === "全部" && !state.item && !state.search;
+    (useCluster ? markerLayer : plainMarkerLayer).addLayer(marker);
     bounds.push([c.lat, c.lng]);
   });
-  if (bounds.length) {
+  if (fitBounds && bounds.length) {
     map.fitBounds(bounds, { padding: [35, 35], maxZoom: bounds.length === 1 ? 10 : 6 });
   }
 }
@@ -113,32 +124,75 @@ function infoRow(label, value) {
 }
 
 function badgeList(items, gold=false) {
-  if (!items || !items.length) return `<div class="subtle">暂未收录已核验信息</div>`;
+  if (!items || !items.length) return `<div class="subtle">公开资料未收录或未核验</div>`;
   return `<div class="badge-row">${items.map(x => `<span class="badge ${gold ? "gold" : ""}">${esc(x)}</span>`).join("")}</div>`;
+}
+
+function inferApplications(c) {
+  const txt = [...(c.products || []), ...c.roles.map(r => r.item), ...c.roles.map(r => r.section), c.scope || ""].join(" ");
+  const pools = [
+    [["数据","训练","语音","图像","自然语言","大模型"], "人工智能数据与模型服务"],
+    [["半导体","集成电路","晶圆","芯片"], "半导体和电子信息制造"],
+    [["机器人","具身智能","减速器","伺服","灵巧手","关节"], "机器人与智能装备"],
+    [["机床","数控","刀具","丝杠","导轨","铸造","锻压","增材"], "工业母机和精密制造"],
+    [["真空","镀膜","分子泵","真空炉","检漏"], "真空装备和薄膜制造"],
+    [["光伏","锂电","电池","储能"], "新能源和能源电子"],
+    [["汽车","车规","智能座舱","压铸"], "汽车及新能源汽车"],
+    [["航空","航天","军工","雷达"], "航空航天和高端装备"],
+    [["医疗","医药","生物"], "医疗健康和生命科学"],
+    [["数据中心","云计算","服务器","算力","光模块"], "算力基础设施"],
+    [["显示","面板","OLED","LED"], "新型显示"]
+  ];
+  const out = [];
+  pools.forEach(([keys, name]) => {
+    if (keys.some(k => txt.includes(k)) && !out.includes(name)) out.push(name);
+  });
+  if (!out.length && c.industry_2) out.push(c.industry_2);
+  return out.slice(0, 4);
+}
+
+function insightSections(c) {
+  const products = (c.products || []).slice(0, 8).join("、");
+  const items = [...new Set(c.roles.map(r => r.item))].slice(0, 4).join("、");
+  const apps = inferApplications(c).join("、");
+  const patent = c.patent_num ? `工商画像记录专利${c.patent_num}件` : "";
+  const soft = c.copyrights_s_num ? `软件著作权${c.copyrights_s_num}件` : "";
+  const ip = [patent, soft].filter(Boolean).join("，");
+  const scale = [c.enterprise_above_class, c.social_security_num ? `工商参保人数${c.social_security_num}人` : ""].filter(Boolean).join("，");
+  return {
+    "基本情况": `${c.full}${c.start_date ? `成立于${String(c.start_date).slice(0,4)}年` : ""}${c.reg_capi ? `，注册资本${c.reg_capi}` : ""}${c.address ? `，注册地位于${c.address}` : ""}。`,
+    "技术与产品": `${products ? `核心产品和服务包括${products}。` : "主营产品以公开披露为准。"}${items ? `主要对应${items}等产业链环节。` : ""}${ip ? `${ip}。` : "专利、研发投入等细项以企业年报和官网披露为准。"}`,
+    "市场与产能": `${apps ? `产品和服务主要面向${apps}等方向。` : "应用方向以公开披露为准。"}${scale ? `公开工商信息显示，公司为${scale}。` : ""}具体产能、产量和市占率未见统一公开口径时不作推断。`,
+    "产能布局": `注册及主要经营地位于${c.address || "公开披露地址"}。生产基地、区域中心和扩产计划需以年报、公告、官网或实地尽调进一步核验。`,
+    "客户与应用": `公开客户名单未系统披露。从产业链位置看，潜在配套对象集中于${apps || "相关产业"}领域及${items || "对应环节"}上下游企业。`
+  };
 }
 
 function selectCompany(short) {
   state.company = short;
-  renderMarkers();
+  renderMarkers(false);
   const c = data.companies.find(x => x.short === short);
   if (!c) return;
   const roles = c.roles.map(r => `${r.industry}产业链${r.stream}“${r.item}”`);
+  const sections = insightSections(c);
   $("detailPanel").innerHTML = `
     <div class="eyebrow">企业详情</div>
     <h2>${esc(c.full)}</h2>
     <div class="subtle">${esc(c.short)} · ${esc(c.precision || "注册地址位置")}</div>
     <div class="badge-row">${roles.map(x => `<span class="badge">${esc(x)}</span>`).join("")}</div>
+    <div class="detail-cards">
+      ${Object.entries(sections).map(([k,v]) => `<section class="detail-card"><h3>${esc(k)}</h3><p>${esc(v)}</p></section>`).join("")}
+    </div>
+    <h3>工商与上市信息</h3>
     <div class="info-list">
       ${infoRow("成立时间", c.start_date)}
       ${infoRow("注册资本", c.reg_capi)}
       ${infoRow("上市状态", c.listedsector ? `${c.listedsector}${c.listed}` : c.listed)}
-      ${infoRow("注册地址", c.address)}
       ${infoRow("所属行业", [c.industry_2, c.industry_3].filter(Boolean).join(" / "))}
-      ${infoRow("主营产品", c.products)}
     </div>
     <h3>国家级称号</h3>${badgeList(c.honors)}
     <h3>权威行业榜单</h3>${badgeList(c.rankings, true)}
-    <h3>核验来源</h3><div class="subtle">Moss企业画像、公开权威榜单及企业公开资料；无来源荣誉未写入。</div>`;
+    <h3>核验口径</h3><div class="subtle">工商信息、知识产权、榜单和荣誉称号来自Moss企业画像及公开权威资料；未公开产能、客户不作推断。</div>`;
   if (Number.isFinite(c.lat) && Number.isFinite(c.lng)) map.setView([c.lat, c.lng], Math.max(map.getZoom(), 8));
 }
 
@@ -151,113 +205,119 @@ function renderItemDetail(sel) {
     <div class="eyebrow">关键环节</div>
     <h2>${esc(sel.item)}</h2>
     <div class="subtle">${esc(sel.industry)}产业链 · ${itemObj.companies.length}户重点企业</div>
+    <button type="button" id="clearItem" class="outline-button">清除环节筛选，查看全链企业</button>
     <h3>对应企业</h3>
     ${companies.map(c => `<button type="button" class="company-link" data-short="${esc(c.short)}"><b>${esc(c.short)}</b><br><span class="subtle">${esc(c.full)}</span></button>`).join("")}
     <h3>环节说明</h3>
-    <div class="subtle">点击企业可在地图中定位，并查看工商信息、主营产品、国家级称号和权威行业榜单。</div>`;
+    <div class="subtle">当前地图只显示本环节企业。清除环节筛选后，地图显示${esc(sel.industry)}产业链上中下游全部企业。</div>`;
+  $("clearItem").addEventListener("click", () => {
+    state.item = null;
+    state.company = null;
+    renderAll(true);
+  });
   $("detailPanel").querySelectorAll(".company-link").forEach(btn => btn.addEventListener("click", () => selectCompany(btn.dataset.short)));
 }
 
-function renderDefaultDetail() {
+function renderChainDetail() {
+  const chain = data.chains.find(ch => ch.name === state.chain);
+  if (!chain) return false;
   const visible = data.companies.filter(companyMatches);
-  $("detailPanel").innerHTML = `<div class="detail-empty">
-    <strong>选择产业链环节或地图企业</strong>
-    <div>左侧按上游、中游、下游逐级展开；点击企业标记后，这里会显示企业位置、主营产品、国家级称号、权威榜单和产业链角色。</div>
-    <div class="badge-row" style="margin-top:18px"><span class="badge">当前 ${visible.length} 家企业</span><span class="badge gold">关系视图可展示跨产业支撑关系</span></div>
-  </div>`;
+  const counts = chain.streams.map(st => {
+    const items = st.sections.flatMap(sec => sec.items);
+    const names = new Set(items.flatMap(it => it.companies));
+    return { stream: st.stream, items: items.length, companies: names.size };
+  });
+  $("detailPanel").innerHTML = `
+    <div class="eyebrow">产业链视图</div>
+    <h2>${esc(state.chain)}产业链</h2>
+    <div class="subtle">当前地图显示该产业链上游、中游、下游全部重点企业。</div>
+    <div class="stream-stats">${counts.map(x => `<div><b>${esc(x.stream)}</b><strong>${x.companies}</strong><span>${x.items}个环节</span></div>`).join("")}</div>
+    <h3>使用方式</h3>
+    <div class="subtle">点击左侧具体环节可进一步筛选；点击地图企业名称或圆点可查看企业详情。再次点击顶部“全部”可恢复四产业总览。</div>
+    <h3>当前企业</h3>
+    <div class="badge-row">${visible.slice(0, 24).map(c => `<span class="badge">${esc(c.short)}</span>`).join("")}</div>
+    <div class="subtle">共${visible.length}户，完整名单可通过左侧环节逐项查看。</div>`;
+  return true;
 }
 
-function endpointFor(rel, end) {
-  const name = end === "from" ? rel.from : rel.to;
-  if (rel.from === "电子信息" && rel.to === "人工智能") return end === "from" ? "电子信息中游" : "人工智能上游";
-  if (rel.from === "工业母机" && rel.to === "真空装备") return end === "from" ? "工业母机中游" : "真空装备上游";
-  if (rel.from === "工业母机" && rel.to === "电子信息") return end === "from" ? "工业母机中游" : "电子信息上游";
-  if (rel.from === "真空装备" && rel.to === "电子信息") return end === "from" ? "真空装备中游" : "电子信息中游";
-  if (rel.from === "电子信息" && rel.to === "工业母机") return end === "from" ? "电子信息中游" : "工业母机上游";
-  if (rel.from === "电子信息" && rel.to === "真空装备") return end === "from" ? "电子信息中游" : "真空装备中游";
-  if (rel.from === "人工智能") return end === "from" ? "人工智能中游" : `${name}${end === "to" ? "中游" : ""}`;
-  return `${name}${end === "from" ? "上游" : "下游"}`;
+function renderDefaultDetail() {
+  if (state.chain !== "全部" && !state.item && renderChainDetail()) return;
+  const visible = data.companies.filter(companyMatches);
+  $("detailPanel").innerHTML = `<div class="detail-empty">
+    <strong>选择产业链、环节或地图企业</strong>
+    <div>顶部选择产业链后，地图显示该产业链上中下游全部企业；左侧点击具体环节可进一步筛选。</div>
+    <div class="badge-row" style="margin-top:18px"><span class="badge">当前 ${visible.length} 家企业</span><span class="badge gold">企业名称随产业链视图显示</span></div>
+  </div>`;
 }
 
 function renderRelationChart() {
   const el = $("relationChart");
-  if (!relationChart) relationChart = echarts.init(el);
-  const nodes = [];
-  const chartW = Math.max(el.clientWidth || 1200, 900);
-  const nodeIndex = new Map();
-  industries.forEach((ind, yi) => {
-    ["上游", "中游", "下游"].forEach((st, xi) => {
-      const id = ind + st;
-      nodeIndex.set(id, nodes.length);
-      nodes.push({
-        id, name: id, x: chartW * (0.16 + xi * 0.34), y: 62 + yi * 78,
-        category: industries.indexOf(ind), symbolSize: st === "中游" ? 54 : 48,
-        label: { color: "#fff", fontWeight: 700, formatter: `${ind}\n${st}` }
-      });
-    });
-  });
-  const edges = [];
-  industries.forEach(ind => {
-    edges.push({ source: ind + "上游", target: ind + "中游", lineStyle: { color: "rgba(255,255,255,.34)", width: 2, curveness: 0 }, labelText: "链内传导" });
-    edges.push({ source: ind + "中游", target: ind + "下游", lineStyle: { color: "rgba(255,255,255,.34)", width: 2, curveness: 0 }, labelText: "链内传导" });
-  });
-  data.relations.forEach(rel => {
-    edges.push({
-      source: endpointFor(rel, "from"), target: endpointFor(rel, "to"),
-      lineStyle: { color: rel.type === "赋能" ? "#e9bd62" : "#61c6ff", width: 2.5, curveness: .18, type: rel.type === "赋能" ? "dashed" : "solid" },
-      labelText: rel.label
-    });
-  });
-  relationChart.setOption({
-    backgroundColor: "transparent",
-    tooltip: {
-      trigger: "item",
-      formatter: p => p.dataType === "edge" ? esc(p.data.labelText || "链内传导") : esc(p.name)
-    },
-    series: [{
-      type: "graph", layout: "none", roam: false, edgeSymbol: ["none", "arrow"], edgeSymbolSize: 8,
-      categories: industries.map((name, i) => ({ name, itemStyle: { color: industryColors[name] } })),
-      data: nodes, links: edges,
-      emphasis: { focus: "adjacency" },
-      label: { show: true, fontSize: 12 },
-      lineStyle: { opacity: .9 }
-    }]
-  }, true);
-  relationChart.resize();
+  const lanes = industries.map(ind => `
+    <div class="lane-row" style="--lane:${industryColors[ind]}">
+      <div class="lane-name">${esc(ind)}</div>
+      <div class="lane-flow"><span>上游</span><i></i><span>中游</span><i></i><span>下游</span></div>
+    </div>`).join("");
+  const cards = data.relations.map((rel, idx) => `
+    <div class="relation-card ${rel.type === "赋能" ? "enable" : "support"}">
+      <b>${idx + 1}. ${esc(rel.from)} → ${esc(rel.to)}</b>
+      <span>${esc(rel.type)}</span>
+      <p>${esc(rel.label)}</p>
+    </div>`).join("");
+  el.innerHTML = `<div class="relation-board">
+    <div class="lane-panel">
+      <div class="panel-title">四大产业链上中下游泳道</div>
+      ${lanes}
+      <div class="lane-note">每条产业链内部按“上游—中游—下游”传导；跨产业关系在右侧按支撑、赋能两类列示，避免交叉线遮挡。</div>
+    </div>
+    <div class="cross-panel"><div class="panel-title">跨产业支撑与赋能关系</div>${cards}</div>
+  </div>`;
 }
 
-function renderAll() {
+function renderAll(fitBounds = true) {
   renderStats();
   renderTree();
-  renderMarkers();
+  renderMarkers(fitBounds);
   if (!state.company && !state.item) renderDefaultDetail();
-  if (relationChart) renderRelationChart();
+  if ($("relationDrawer").classList.contains("open")) renderRelationChart();
 }
 
 function bindEvents() {
   $("searchInput").addEventListener("input", e => {
     state.search = e.target.value;
     state.company = null;
-    renderStats(); renderMarkers(); renderDefaultDetail();
+    renderStats();
+    renderMarkers(true);
+    renderDefaultDetail();
   });
   $("clearFilter").addEventListener("click", () => {
-    state.chain = "全部"; state.item = null; state.search = ""; state.company = null;
+    state.chain = "全部";
+    state.item = null;
+    state.search = "";
+    state.company = null;
     $("searchInput").value = "";
-    initNav(); renderAll();
+    initNav();
+    renderAll(true);
   });
   $("toggleRelations").addEventListener("click", () => {
     $("relationDrawer").classList.add("open");
     setTimeout(renderRelationChart, 40);
   });
   $("closeRelations").addEventListener("click", () => $("relationDrawer").classList.remove("open"));
-  window.addEventListener("resize", () => relationChart && relationChart.resize());
+  window.addEventListener("resize", () => renderRelationChart());
 }
 
 fetch("data.json")
   .then(r => r.json())
   .then(json => {
     data = json;
-    initNav(); initMap(); bindEvents(); renderAll();
+    initNav();
+    initMap();
+    bindEvents();
+    renderAll(true);
+    if (urlParams.get("relations") === "open") {
+      $("relationDrawer").classList.add("open");
+      setTimeout(renderRelationChart, 40);
+    }
   })
   .catch(err => {
     $("detailPanel").innerHTML = `<div class="detail-empty"><strong>数据加载失败</strong><div>${esc(err.message)}</div></div>`;
