@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>四大产业链企业地图</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">链</div>
+        <div>
+          <h1>四大产业链企业地图</h1>
+          <p>人工智能 · 工业母机 · 真空装备 · 电子信息</p>
+        </div>
+      </div>
+      <nav class="chain-nav" id="chainNav" aria-label="产业链筛选"></nav>
+      <div class="search-box">
+        <input id="searchInput" type="search" placeholder="搜索企业、产品或环节" autocomplete="off" />
+      </div>
+    </header>
+
+    <main class="workspace">
+      <aside class="sidebar" aria-label="产业链目录">
+        <section class="stats-grid" id="statsGrid"></section>
+        <div class="sidebar-title">
+          <span>产业链目录</span>
+          <button id="clearFilter" class="text-button" type="button">清除筛选</button>
+        </div>
+        <div id="chainTree" class="chain-tree"></div>
+      </aside>
+
+      <section class="map-panel">
+        <div id="map" aria-label="企业地理分布地图"></div>
+        <div class="map-actions">
+          <button id="toggleRelations" class="primary-action" type="button">查看产业关系</button>
+        </div>
+        <div class="map-caption">
+          <span class="dot dot-exact"></span>注册地址位置
+          <span class="dot dot-city"></span>城市级位置
+        </div>
+      </section>
+
+      <aside class="detail-panel" id="detailPanel" aria-label="详情面板"></aside>
+    </main>
+
+    <section class="relation-drawer" id="relationDrawer" aria-label="产业关系视图">
+      <div class="drawer-header">
+        <div>
+          <h2>产业链关系视图</h2>
+          <p>上游—中游—下游链路及四大产业之间的支撑、赋能关系</p>
+        </div>
+        <div class="relation-legend"><span><i class="line solid"></i>支撑</span><span><i class="line dashed"></i>赋能</span><span><i class="line internal"></i>链内传导</span></div><button id="closeRelations" class="text-button" type="button">关闭</button>
+      </div>
+      <div id="relationChart"></div>
+    </section>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
