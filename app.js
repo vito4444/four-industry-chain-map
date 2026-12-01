@@ -159,6 +159,15 @@ function insightSections(c) {
   const soft = c.copyrights_s_num ? `软件著作权${c.copyrights_s_num}件` : "";
   const ip = [patent, soft].filter(Boolean).join("，");
   const scale = [c.enterprise_above_class, c.social_security_num ? `工商参保人数${c.social_security_num}人` : ""].filter(Boolean).join("，");
+  if (c.insights && (c.insights.tech || c.insights.market || c.insights.layout)) {
+    return {
+      "基本情况": `${c.full}${c.start_date ? `成立于${String(c.start_date).slice(0,4)}年` : ""}${c.reg_capi ? `，注册资本${c.reg_capi}` : ""}${c.address ? `，注册地位于${c.address}` : ""}。`,
+      "技术与产品": c.insights.tech || "主营产品以公开披露为准。",
+      "市场与产能": c.insights.market || "市场与产能以公开披露为准。",
+      "产能布局": c.insights.layout || "产能布局以公开披露为准。",
+      "客户与应用": c.insights.layout || `公开客户名单未系统披露。潜在配套对象集中于${apps || "相关产业"}领域。`
+    };
+  }
   return {
     "基本情况": `${c.full}${c.start_date ? `成立于${String(c.start_date).slice(0,4)}年` : ""}${c.reg_capi ? `，注册资本${c.reg_capi}` : ""}${c.address ? `，注册地位于${c.address}` : ""}。`,
     "技术与产品": `${products ? `核心产品和服务包括${products}。` : "主营产品以公开披露为准。"}${items ? `主要对应${items}等产业链环节。` : ""}${ip ? `${ip}。` : "专利、研发投入等细项以企业年报和官网披露为准。"}`,
